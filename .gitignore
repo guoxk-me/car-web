@@ -1,0 +1,5 @@
+node_modules/
+dist/
+yu7.html
+.DS_Store
+*.tsbuildinfo

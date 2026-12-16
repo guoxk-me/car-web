@@ -1,0 +1,3 @@
+[submodule "model"]
+	path = model
+	url = ../yu7-model
