@@ -40,5 +40,5 @@ assert(
     !standalone.includes('src="' + js + '"') &&
     !standalone.includes('href="' + css + '"')
 )
-await writeFile('yu7.html', standalone)
-console.log('yu7.html  ' + (Buffer.byteLength(standalone) / 1048576).toFixed(2) + ' MiB')
+await writeFile('car.html', standalone)
+console.log('car.html  ' + (Buffer.byteLength(standalone) / 1048576).toFixed(2) + ' MiB')

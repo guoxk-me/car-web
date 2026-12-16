@@ -1,10 +1,10 @@
-# 小米 YU7 3D 配置器
+# Car Web · 汽车 3D 配置器
 
-前端采用 Vue 3、TypeScript、Vite 和 Three.js。`yu7-model` 单独维护 Blender 工程、导出工具和成品 GLB。这里通过 `model` 子模块锁定建模仓库的一次提交，日常前端开发不需要 Blender。
+当前展示车型为小米 YU7。前端采用 Vue 3、TypeScript、Vite 和 Three.js。`car-model` 单独维护 Blender 工程、导出工具和成品 GLB。这里通过 `model` 子模块锁定建模仓库的一次提交，日常前端开发不需要 Blender。
 
 ## 本地启动
 
-已初始化子模块时，进入 `yu7-web` 执行以下命令。项目在 Node.js 26 和 npm 11 下验证。
+已初始化子模块时，进入 `car-web` 执行以下命令。项目在 Node.js 26 和 npm 11 下验证。
 
 ```sh
 npm ci
@@ -12,33 +12,33 @@ npm run dev
 ```
 
 - `npm run typecheck` 对 TypeScript 和 Vue 模板执行严格检查。
-- `npm run build` 生成网站目录 `dist/` 和可双击打开的 `yu7.html`。网站资源采用相对路径，可放入子目录。
+- `npm run build` 生成网站目录 `dist/` 和可双击打开的 `car.html`。网站资源采用相对路径，可放入子目录。
 - `npm test` 在构建完成后使用本机 Chrome 验证离线版及网站版，包括 12 个视角、换色、车灯、图片导出、触控及 GLB 与子模块的一致性。
 - `npm run preview` 在本地查看生产构建。
 
 ## 拉取两个仓库
 
-`.gitmodules` 中的 `../yu7-model` 相对于前端仓库的来源地址解析。两个本地仓库并排存放，前端中的 `model/` 是建模仓库的工作副本。只需在一个位置编辑模型。
+`.gitmodules` 中的 `../car-model` 相对于前端仓库的来源地址解析。两个本地仓库并排存放，前端中的 `model/` 是建模仓库的工作副本。只需在一个位置编辑模型。
 
 ```text
-yu7-model/            Blender 工程、导出和压缩脚本
-yu7-web/              Vue 配置器
-  model/              Git 子模块，指向 yu7-model 的特定提交
+car-model/            Blender 工程、导出和压缩脚本
+car-web/              Vue 配置器
+  model/              Git 子模块，指向 car-model 的特定提交
     assets/yu7.glb    网页使用的模型
 ```
 
 若从可信的本地目录复制项目，在两个仓库的上级目录执行以下命令。文件协议仅对本条命令启用。
 
 ```sh
-git -c protocol.file.allow=always clone --recurse-submodules ./yu7-web ./yu7-web-copy
+git -c protocol.file.allow=always clone --recurse-submodules ./car-web ./car-web-copy
 ```
 
 将来若放到同一远程命名空间且仓库名称不变，使用 `git clone --recurse-submodules <前端仓库地址>`。已有远程检出可执行 `git submodule update --init --recursive`。本地仓库来源为文件路径时，在可信目录中使用 `git -c protocol.file.allow=always submodule update --init --recursive`。
 
 ## 更新模型版本
 
-1. 在独立的 `yu7-model` 中编辑并保存 `xiaomi-yu7.blend`，按 [建模说明](model/README.md) 导出模型并提交。若使用远程仓库，先确保该提交已推送到建模仓库。
-2. 回到 `yu7-web`，确认 `git -C model status --short` 为空，再选定要引用的提交。以下示例使用建模仓库的 main 分支。
+1. 在独立的 `car-model` 中编辑并保存 `xiaomi-yu7.blend`，按 [建模说明](model/README.md) 导出模型并提交。若使用远程仓库，先确保该提交已推送到建模仓库。
+2. 回到 `car-web`，确认 `git -C model status --short` 为空，再选定要引用的提交。以下示例使用建模仓库的 main 分支。
 
 ```sh
 git -C model fetch origin main
@@ -47,7 +47,7 @@ git diff --submodule=log
 npm run build
 npm test
 git add model
-git commit -m "更新 YU7 模型版本"
+git commit -m "更新车型模型版本"
 ```
 
 前端 Git 历史只记录子模块提交号。切换前端版本后，执行 `git submodule update --init --recursive` 同步对应的模型。如果移动了本地仓库位置，可用 `git submodule sync --recursive` 更新本机的子模块来源。
@@ -69,12 +69,12 @@ git commit -m "更新 YU7 模型版本"
 
 ## 嵌入网站
 
-把 `dist/` 下的文件放在网站同一静态目录，例如 `/yu7/`。在现有网页或 Vue 模板中加入以下内容。
+把 `dist/` 下的文件放在网站同一静态目录，例如 `/car/`。在现有网页或 Vue 模板中加入以下内容。
 
 ```html
 <iframe
-  title="小米 YU7 配色体验"
-  src="/yu7/index.html?paint=04794c&amp;wheels=e1e5e9&amp;leather=ddceb8&amp;mode=exterior"
+  title="汽车 3D 配置器"
+  src="/car/index.html?paint=04794c&amp;wheels=e1e5e9&amp;leather=ddceb8&amp;mode=exterior"
   style="display:block;width:100%;height:85dvh;min-height:520px;border:0"
   allowfullscreen
 ></iframe>
@@ -89,6 +89,6 @@ git commit -m "更新 YU7 模型版本"
 | leather | 座椅、方向盘和门板等包覆件 | aa6441 |
 | mode | 首屏 | exterior、cabin 或 space |
 
-也可以用 `/yu7/index.html?mode=cabin&leather=802e36` 直接进入酒红色座舱。切换视角不会清空选择，重新载入时按链接恢复初始设置。本示例没有账户、订单或服务端存储。网站版要经 HTTP 或 HTTPS 访问，离线使用请打开根目录下的 `yu7.html`。
+也可以用 `/car/index.html?mode=cabin&leather=802e36` 直接进入酒红色座舱。切换视角不会清空选择，重新载入时按链接恢复初始设置。本示例没有账户、订单或服务端存储。网站版要经 HTTP 或 HTTPS 访问，离线使用请打开根目录下的 `car.html`。
 
 本项目基于现有 YU7 展示模型制作。漆面、玻璃和座舱细节为视觉近似，配色仅供演示。网站构建只发布网页需要的资源，Blender 工程与建模脚本留在子模块内。

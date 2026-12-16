@@ -21,7 +21,7 @@ try {
     errors.push(route.request().url())
     return route.abort()
   })
-  await page.goto(pathToFileURL(resolve('yu7.html')).href)
+  await page.goto(pathToFileURL(resolve('car.html')).href)
   await page.waitForSelector('main[aria-busy=false]')
   const click = (selector) => page.locator(selector).click()
   const text = (selector) => page.locator(selector).innerText()
@@ -123,15 +123,15 @@ try {
   assert.equal(models.length, 1)
   const master = await readFile('model/assets/yu7.glb')
   assert((await readFile('dist/' + models[0])).equals(master))
-  assert((await readFile('yu7.html', 'utf8')).includes(master.toString('base64')))
+  assert((await readFile('car.html', 'utf8')).includes(master.toString('base64')))
   const expected = ['index.html', ...assets]
   const requests = []
   await mobile.route('**/*', (route) => {
     const url = new URL(route.request().url())
-    const path = url.pathname.slice('/yu7/'.length)
+    const path = url.pathname.slice('/car/'.length)
     if (
       url.origin !== 'https://showroom.test' ||
-      !url.pathname.startsWith('/yu7/') ||
+      !url.pathname.startsWith('/car/') ||
       !expected.includes(path)
     )
       return route.abort()
@@ -139,7 +139,7 @@ try {
     return route.fulfill({ path: resolve('dist', path) })
   })
   await mobile.goto(
-    'https://showroom.test/yu7/index.html?mode=cabin&paint=15b1ca&wheels=656a71&leather=802e36'
+    'https://showroom.test/car/index.html?mode=cabin&paint=15b1ca&wheels=656a71&leather=802e36'
   )
   await mobile.waitForSelector('main[aria-busy=false]')
   assert.deepEqual(requests.sort(), expected.sort())

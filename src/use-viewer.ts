@@ -144,7 +144,7 @@ export function useViewer({ canvas, view, choices, lights }: ViewerOptions) {
       console.error(error)
       status.value =
         location.protocol === 'file:' && !document.getElementById('model')
-          ? '请打开项目中的 yu7.html 离线版，或在网站中部署 dist 文件夹。'
+          ? '请打开项目中的 car.html 离线版，或在网站中部署 dist 文件夹。'
           : '无法显示 3D 模型。请检查模型文件及浏览器 WebGL 2 支持。'
     }
   })

@@ -49,7 +49,7 @@ function toggleLights() {
 
 <template>
   <main
-    aria-label="小米 YU7 配色体验"
+    aria-label="汽车 3D 配置器"
     :aria-busy="!isReady"
     :class="{ inside: !!view.eye }"
     :data-view="view.title"
@@ -70,7 +70,7 @@ function toggleLights() {
       @save="save(choices[part].color)"
       @notice="notify"
     />
-    <div v-if="!isReady" id="loading" role="status"><i v-if="!status" />{{ status || '正在加载 YU7' }}</div>
+    <div v-if="!isReady" id="loading" role="status"><i v-if="!status" />{{ status || '正在加载车型' }}</div>
     <ViewControls
       :inert="!isReady"
       :mode="mode"
