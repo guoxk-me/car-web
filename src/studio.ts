@@ -13,13 +13,16 @@ function softboxes(renderer: T.WebGLRenderer) {
       const angle = (i / width - 0.5) * Math.PI * 2
       const x = Math.cos(angle) * Math.cos(elevation)
       const z = Math.sin(angle) * Math.cos(elevation)
-      const floor = 0.07 + Math.max(0, -y) * 0.45
-      const ceiling = 0.065 + 0.38 * y + 1.8 * gaussian(z - 0.27, 0.27) * gaussian(y - 0.85, 0.42)
-      const wall = 1.8 * gaussian(y - 0.24, 0.15) * (0.18 + x * x)
-      const ribbon = 3.2 * gaussian(y - 0.47 - x * 0.18, 0.065) * (1 - x * x)
-      const rim = 1.8 * gaussian(y + 0.28, 0.044) * z * z
-      const key = 4.9 * gaussian(x + 0.59, 0.22) * gaussian(y - 0.57, 0.23) * Math.max(z, 0)
-      const light = (y < 0 ? floor : ceiling) + wall + ribbon + rim + key
+      // AI modified: keep the horizon dark between long softboxes so the waist and wheel faces read separately.
+      const floor = 0.088 + 0.39 * Math.max(0, -y)
+      const strip = y - 0.32 + 0.16 * x - 0.018 * z
+      const shoulder = (1.24 + 2.35 * z * z) * gaussian(strip, strip < 0 ? 0.025 : 0.14)
+      const skylight = 2.35 * gaussian(z + 0.18, 0.48) * gaussian(y - 0.98, 0.2)
+      const rim = 4.6 * gaussian(y - 0.72 - 0.13 * x, 0.037) * z * z
+      const wall = gaussian(y + 0.19, 0.09) * gaussian(x - 0.12, 0.75)
+      const key = 3.6 * gaussian(x + 0.72, 0.28) * gaussian(y - 0.51, 0.24) * Math.max(0, z)
+      const panel = 3.75 * gaussian(x - 0.33, 0.53) * gaussian(y - 0.125 + x * 0.052, 0.06) * z * z
+      const light = floor + shoulder + skylight + rim + wall + key + panel
       const k = (j * width + i) * 4
       radiance[k] = light * (0.99 - z * 0.04)
       radiance[k + 1] = light
@@ -90,20 +93,24 @@ function contactPatch() {
     ctx.fillRect(-1, -1, 2, 2)
     ctx.restore()
   }
-  shade(-0.12, 0.18, 3.81, 1.95, 0.36)
-  shade(0, 0, 3.03, 1.28, 0.72)
+  // AI modified: the flat undertray occludes a wider area than the two axles. Keep the tyre contacts sharp.
+  shade(0.1, -0.08, 3.72, 1.78, 0.29)
+  for (const x of [-1.55, -0.78, 0, 0.78, 1.55]) {
+    shade(x, 0, 1.38, 1.28, 0.66)
+    shade(x, 0, 1.03, 0.96, 0.72)
+  }
   for (const x of [-1.5, 1.5]) {
-    shade(x, 0, 1.22, 1.27, 0.51)
     for (const z of [-0.848, 0.848]) {
-      shade(x, z, 0.75, 0.48, 0.54)
-      shade(x, z, 0.3, 0.2, 0.92)
+      shade(x, z, 0.67, 0.43, 0.52)
+      shade(x, z, 0.34, 0.22, 0.86)
+      shade(x, z, 0.17, 0.16, 1)
     }
   }
   const ground = new T.Mesh(
     new T.PlaneGeometry(8, 5),
     new T.MeshBasicMaterial({
       map: new T.CanvasTexture(sheet),
-      color: 0x10151b,
+      color: 0x343841,
       transparent: true,
       depthWrite: false,
       toneMapped: false
@@ -120,15 +127,25 @@ export function prepareStudio(renderer: T.WebGLRenderer) {
   scene.background = backdrop()
   const environment = softboxes(renderer)
   scene.environment = environment.texture
-  scene.environmentIntensity = 1.05
-  const key = new T.DirectionalLight(0xfffaf3, 1.07)
+  scene.environmentIntensity = 0.98
+  const key = new T.DirectionalLight(0xfffaf3, 0.96)
   key.position.set(-3, 5, 4)
-  const fill = new T.DirectionalLight(0xe0edff, 0.77)
+  const fill = new T.DirectionalLight(0xe0edff, 0.31)
   fill.position.set(2, 4, -3)
+  // AI modified: only a change of visible car parts invalidates the parked car's shadow.
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.autoUpdate = false
+  key.castShadow = true
+  key.shadow.mapSize.set(2048, 2048)
+  Object.assign(key.shadow.camera, { left: -3, right: 3, bottom: -2, top: 3, near: 3, far: 11 })
+  key.shadow.camera.updateProjectionMatrix()
+  key.shadow.normalBias = 0.004
+  key.shadow.radius = 4
   const ground = contactPatch()
   scene.add(key, fill, ground)
   // AI modified: generated render targets belong to this viewer instance.
   function dispose() {
+    key.shadow.dispose()
     environment.dispose()
     if (scene.background instanceof T.Texture) scene.background.dispose()
     ground.material.map?.dispose()

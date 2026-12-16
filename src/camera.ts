@@ -91,6 +91,7 @@ const clamp = T.MathUtils.clamp
 export function createNavigation(
   canvas: HTMLCanvasElement,
   camera: T.PerspectiveCamera,
+  vehicle: T.Group,
   draw: () => void,
   onSpin: (playing: boolean) => void
 ) {
@@ -111,6 +112,8 @@ export function createNavigation(
   let transition: { time: number; yaw: number; pitch: number; span: number; center: T.Vector3 } | undefined
   const center = new T.Vector3(...shot.center)
   const direction = new T.Vector3()
+  const picker = new T.Raycaster()
+  let detail: T.Vector3 | undefined
   const pointers = new Map<number, T.Vector2>()
   const reduceMotion = matchMedia('(prefers-reduced-motion:reduce)')
 
@@ -135,6 +138,7 @@ export function createNavigation(
       const across = Math.abs(Math.cos(yaw))
       span = Math.max(span, (4.32 + 1.38 * across) / zoom)
       center.x *= Math.max(0, Math.cos(yaw - shot.yaw)) ** 3
+      if (detail && zoom > 1) center.lerp(detail, 1 - zoom ** -1.6)
     }
     if (transition) {
       const progress = clamp((now - transition.time) / 580, 0, 1)
@@ -193,6 +197,7 @@ export function createNavigation(
         }
       : undefined
     shot = next
+    detail = undefined
     zoom = 1
     if (!animate) {
       yaw = shot.yaw
@@ -200,10 +205,23 @@ export function createNavigation(
     }
     resize()
   }
+  // AI modified: pick the actual surface once per close-up so orbiting keeps that part in view.
+  function zoomAt(x: number, y: number, factor: number) {
+    if (shot.mask === 1 && zoom <= 1 && zoom * factor > 1) {
+      const bounds = canvas.getBoundingClientRect()
+      picker.setFromCamera(
+        new T.Vector2((2 * (x - bounds.left)) / width - 1, 1 - (2 * (y - bounds.top)) / height),
+        camera
+      )
+      detail = picker.intersectObject(vehicle).find((hit) => hit.object.visible)?.point
+    }
+    change(0, 0, factor)
+  }
   function change(dx: number, dy: number, factor = 1) {
     transition = undefined
     spin(false)
-    zoom = clamp(zoom * factor, shot.eye ? 0.83 : 0.56, shot.eye ? 1.92 : 2.65)
+    zoom = clamp(zoom * factor, shot.eye ? 0.83 : 0.56, shot.eye ? 1.92 : detail ? 5.2 : 2.65)
+    if (zoom <= 1) detail = undefined
     const speed = 4.25 / Math.max(width, 520) / zoom
     if (shot.eye) {
       yaw = clamp(yaw + dx * speed * 0.64, shot.yaw - 0.64, shot.yaw + 0.64)
@@ -222,7 +240,7 @@ export function createNavigation(
   }
   listen('wheel', (e) => {
     e.preventDefault()
-    change(0, 0, Math.exp(clamp(-e.deltaY * (e.deltaMode ? 0.035 : 0.00155), -0.35, 0.35)))
+    zoomAt(e.clientX, e.clientY, Math.exp(clamp(-e.deltaY * (e.deltaMode ? 0.035 : 0.00155), -0.35, 0.35)))
   })
   listen('pointerdown', (e) => {
     if (e.button !== 0) return
@@ -241,7 +259,8 @@ export function createNavigation(
     if (pointers.size === 1) change(point.x - last.x, point.y - last.y)
     else {
       const other = [...pointers.values()].find((p) => p !== last)!
-      change(0, 0, point.distanceTo(other) / Math.max(1, last.distanceTo(other)))
+      const scale = point.distanceTo(other) / Math.max(1, last.distanceTo(other))
+      zoomAt((last.x + other.x) / 2, (last.y + other.y) / 2, scale)
     }
     pointers.set(e.pointerId, point)
   })

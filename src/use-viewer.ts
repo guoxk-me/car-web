@@ -53,6 +53,7 @@ export function useViewer({ canvas, view, choices, lights }: ViewerOptions) {
   let renderer: T.WebGLRenderer | undefined
   let studio: ReturnType<typeof prepareStudio> | undefined
   let observer: ResizeObserver | undefined
+  let shadowMask = 0
   const camera = new T.PerspectiveCamera(26, 1, 0.05, 60)
   function draw() {
     if (studio && renderer) renderer.render(studio.scene, camera)
@@ -61,8 +62,9 @@ export function useViewer({ canvas, view, choices, lights }: ViewerOptions) {
     if (!canvas.value || !renderer) return
     const { clientWidth: w, clientHeight: h } = canvas.value
     if (!w || !h) return
-    renderer.setPixelRatio(Math.min(Math.max(1.45, devicePixelRatio), 2, Math.sqrt(3200000 / (w * h))))
-    renderer.setSize(w, h, false)
+    // AI modified: keep the same integer viewport when switching back from the shadow map.
+    const scale = Math.min(Math.max(1.45, devicePixelRatio), 2, Math.sqrt(3200000 / (w * h)))
+    renderer.setSize(Math.floor(w * scale), Math.floor(h * scale), false)
     navigation?.resize()
   }
   function refreshFinish() {
@@ -72,7 +74,11 @@ export function useViewer({ canvas, view, choices, lights }: ViewerOptions) {
   function reset() {
     if (!renderer || !studio) return
     const shot = view.value
-    renderer.toneMappingExposure = shot.eye ? 0.87 : 1.02
+    if (shadowMask !== shot.mask) {
+      renderer.shadowMap.needsUpdate = true
+      shadowMask = shot.mask
+    }
+    renderer.toneMappingExposure = shot.eye ? 0.92 : 1.03
     studio.ground.visible = shot.mask === 8 || (shot.mask === 1 && !shot.eye)
     refreshFinish()
     navigation?.show(shot)
@@ -118,7 +124,7 @@ export function useViewer({ canvas, view, choices, lights }: ViewerOptions) {
       car = vehicle
       apply = prepareCar(car)
       studio.scene.add(car)
-      navigation = createNavigation(surface, camera, draw, (playing) => {
+      navigation = createNavigation(surface, camera, vehicle, draw, (playing) => {
         spinning.value = playing
       })
       surface.addEventListener(
