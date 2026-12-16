@@ -1,12 +1,14 @@
 # Car Web · 汽车 3D 配置器
 
-当前展示车型为小米 YU7。前端采用 Vue 3、TypeScript、Vite 和 Three.js。`car-model` 单独维护 Blender 工程、导出工具和成品 GLB。这里通过 `model` 子模块锁定建模仓库的一次提交，日常前端开发不需要 Blender。
+当前展示车型为小米 YU7。前端采用 Vue 3、TypeScript、Vite 和 Three.js。[car-model](https://github.com/guoxk-me/car-model) 单独维护 Blender 工程、导出工具和成品 GLB。这里通过 `model` 子模块锁定建模仓库的一次提交，日常前端开发不需要 Blender。
 
 ## 本地启动
 
-已初始化子模块时，进入 `car-web` 执行以下命令。项目在 Node.js 26 和 npm 11 下验证。
+首次克隆时一并拉取模型子模块。项目在 Node.js 26 和 npm 11 下验证。
 
 ```sh
+git clone --recurse-submodules https://github.com/guoxk-me/car-web.git
+cd car-web
 npm ci
 npm run dev
 ```
@@ -16,9 +18,9 @@ npm run dev
 - `npm test` 在构建完成后使用本机 Chrome 验证离线版及网站版，包括 12 个视角、换色、车灯、图片导出、触控及 GLB 与子模块的一致性。
 - `npm run preview` 在本地查看生产构建。
 
-## 拉取两个仓库
+## 模型子模块
 
-`.gitmodules` 中的 `../car-model` 相对于前端仓库的来源地址解析。两个本地仓库并排存放，前端中的 `model/` 是建模仓库的工作副本。只需在一个位置编辑模型。
+`.gitmodules` 中的 `../car-model` 相对于前端仓库的来源地址解析。递归克隆后，`car-web/model/` 已包含建模仓库的工作副本。仅在需要单独维护模型时，才需另外克隆同级目录 `car-model/`。
 
 ```text
 car-model/            Blender 工程、导出和压缩脚本
@@ -33,11 +35,11 @@ car-web/              Vue 配置器
 git -c protocol.file.allow=always clone --recurse-submodules ./car-web ./car-web-copy
 ```
 
-将来若放到同一远程命名空间且仓库名称不变，使用 `git clone --recurse-submodules <前端仓库地址>`。已有远程检出可执行 `git submodule update --init --recursive`。本地仓库来源为文件路径时，在可信目录中使用 `git -c protocol.file.allow=always submodule update --init --recursive`。
+已有检出如缺少模型，请在 `car-web` 目录执行 `git submodule update --init --recursive`。本地仓库来源为文件路径时，在可信目录中使用 `git -c protocol.file.allow=always submodule update --init --recursive`。
 
 ## 更新模型版本
 
-1. 在独立的 `car-model` 中编辑并保存 `xiaomi-yu7.blend`，按 [建模说明](model/README.md) 导出模型并提交。若使用远程仓库，先确保该提交已推送到建模仓库。
+1. 在独立的 `car-model` 中编辑并保存 `xiaomi-yu7.blend`，按 [建模说明](https://github.com/guoxk-me/car-model#修改小米-yu7-模型) 导出模型并提交。更新前端前，先确保该提交已推送到建模仓库。
 2. 回到 `car-web`，确认 `git -C model status --short` 为空，再选定要引用的提交。以下示例使用建模仓库的 main 分支。
 
 ```sh
