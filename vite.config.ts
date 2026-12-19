@@ -11,6 +11,14 @@ export default defineConfig({
   plugins: [vue()],
   base: './',
   build: {
-    license: { fileName: 'licenses.md' }
+    license: { fileName: 'licenses.md' },
+    // AI modified: keep the Three.js core cacheable across viewer and material changes.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'three-core', test: /[\\/]three[\\/]build[\\/]three\.core\.js$/ }]
+        }
+      }
+    }
   }
 })

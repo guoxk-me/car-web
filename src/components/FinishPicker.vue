@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { palettes, type Part, type Selection } from '../finishes'
+import { palettes, type Part, type Selection } from '../configurator'
 
-const props = defineProps<{ part: Part; choices: Selection }>()
+const props = defineProps<{ part: Part; choices: Selection; active: boolean }>()
 const emit = defineEmits<{ part: [part: Part]; select: [choice: Selection[Part]] }>()
 const parts = computed<Part[]>(() => (props.part === 'leather' ? ['leather'] : ['paint', 'wheels']))
 const current = computed(() => props.choices[props.part])
@@ -15,32 +15,29 @@ function pickCustom(event: Event) {
 </script>
 
 <template>
-  <div id="choices">
-    <div id="finish">
-      <div id="parts" role="group" aria-label="配置部位">
-        <button
-          v-for="key in parts"
-          :key="key"
-          :data-part="key"
-          :aria-pressed="key === part"
-          :disabled="parts.length === 1"
-          @click="emit('part', key)"
-        >
-          {{ palettes[key].title }}
-        </button>
-      </div>
-      <strong id="choice" aria-live="polite">{{
-        isCustom ? current.color.toUpperCase() : current.name
-      }}</strong>
+  <!-- AI modified: legacy colour swatches only override the selected material. -->
+  <div id="finish">
+    <div id="parts" role="group" aria-label="自由配色">
+      <span>自选色</span>
+      <button
+        v-for="key in parts"
+        :key="key"
+        :data-part="key"
+        :aria-pressed="key === part"
+        :disabled="parts.length === 1"
+        @click="emit('part', key)"
+      >
+        {{ palettes[key].title }}
+      </button>
     </div>
-    <div id="swatches" role="group" aria-label="选择配色">
+    <div id="swatches" role="group" aria-label="自定义配色">
       <button
         v-for="(color, name) in palettes[part].colors"
         :key="name"
         :title="name"
         :aria-label="name"
         :style="{ '--finish': color }"
-        :aria-pressed="current.name === name"
+        :aria-pressed="active && current.name === name"
         @click="emit('select', { name, color })"
       />
       <label id="custom" title="自定义颜色" :class="{ selected: isCustom }">

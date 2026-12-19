@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Mode, View } from '../camera'
+import type { Mode, View } from '../configurator'
 
 defineProps<{ mode: Mode; view: View; lights: boolean; spinning: boolean }>()
 const emit = defineEmits<{ step: [offset: number]; spin: []; lights: []; reset: [] }>()

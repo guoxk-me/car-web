@@ -1,27 +1,43 @@
 import { chromium } from 'playwright'
+import { preview } from 'vite'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
 import { readFile, readdir } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { checkPicker } from './check-picker.mjs'
 
+const offline = process.argv.includes('--offline')
+let server
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
 const errors = []
-function monitor(page) {
+async function monitor(page) {
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text())
   })
   page.setDefaultTimeout(18000)
+  if (offline) {
+    await page.route(/^https?:/, (route) => {
+      errors.push(route.request().url())
+      return route.abort()
+    })
+  }
 }
 try {
+  // AI modified: exercise the actual production files over HTTP, including subdirectory hosting.
+  const master = await readFile('model/assets/yu7.glb')
+  let site
+  if (offline) {
+    site = pathToFileURL(resolve('car.html')).href
+    assert((await readFile('car.html', 'utf8')).includes(master.toString('base64')))
+  } else {
+    server = await preview({ base: '/car/', preview: { host: '127.0.0.1', port: 0, open: false } })
+    site = server.resolvedUrls.local[0]
+  }
   const page = await browser.newPage({ viewport: { width: 1120, height: 710 }, reducedMotion: 'reduce' })
-  monitor(page)
-  await page.route(/^https?:/, (route) => {
-    errors.push(route.request().url())
-    return route.abort()
-  })
-  await page.goto(pathToFileURL(resolve('car.html')).href)
+  await monitor(page)
+  await page.goto(site)
   await page.waitForSelector('main[aria-busy=false]')
   const click = (selector) => page.locator(selector).click()
   const text = (selector) => page.locator(selector).innerText()
@@ -54,6 +70,12 @@ try {
   await page.mouse.wheel(0, -250)
   const zoom = await capture()
   assert.notEqual(zoom, moved)
+  // AI modified: exercise both environments at a non-default orbit and zoom.
+  await click('#environment')
+  assert.equal(await page.getAttribute('#environment', 'aria-pressed'), 'true')
+  assert.notEqual(await capture(), zoom)
+  await click('#environment')
+  assert.equal(await capture(), zoom)
   await click('#reset')
   assert.equal(await capture(), gold)
   // AI modified: identical zoom steps should frame different parts when pointed at the lamp and front wheel.
@@ -87,22 +109,32 @@ try {
     await click('#fullscreen')
     await page.waitForSelector('#fullscreen[aria-pressed=false]')
   }
-  console.log('Offline: paint, rims, DRLs, drag, zoom, reset, orbit, PNG, fullscreen OK')
+  console.log(offline ? 'Offline' : 'Web', 'paint, rims, DRLs, drag, zoom, reset, orbit, PNG, fullscreen OK')
   const shots = new Set()
-  for (const [mode, count] of [
-    ['exterior', 5],
-    ['cabin', 3],
-    ['space', 4]
+  for (const [mode, angles] of [
+    ['exterior', ['前侧', '正前', '正侧', '后侧', '正后']],
+    ['cabin', ['驾驶台', '后排', '座椅侧视', '副驾', '后排向前']],
+    ['space', ['去顶整车', '内部布局', '前后备厢', '后备厢']]
   ]) {
     await click('[data-mode=' + mode + ']')
     if (mode === 'cabin') {
       const ivory = await capture()
+      // AI modified: an LCD tap should affect the view without changing this configuration.
+      await page.mouse.click(560, 375)
+      assert.notEqual(await capture(), ivory)
+      await page.mouse.click(560, 375)
+      assert.equal(await capture(), ivory)
+      await click('#environment')
+      assert.notEqual(await capture(), ivory)
+      await click('#environment')
+      assert.equal(await capture(), ivory)
       await click('[title=马鞍棕]')
       assert.notEqual(ivory, await capture())
     }
     if (mode === 'space') assert.equal(await text('#choice'), '马鞍棕')
     const first = await text('#angle')
-    for (let i = 0; i < count; i++) {
+    for (const [i, title] of angles.entries()) {
+      assert.equal(await text('#angle'), title)
       const hash = await capture()
       shots.add(hash)
       if (process.env.SHOTS) await page.screenshot({ path: resolve(process.env.SHOTS, mode + i + '.png') })
@@ -110,7 +142,7 @@ try {
     }
     assert.equal(await text('#angle'), first)
   }
-  assert.equal(shots.size, 12)
+  assert.equal(shots.size, 14)
   await click('[data-mode=exterior]')
   assert.equal(await text('#choice'), '熔岩红')
   await click('[data-part=wheels]')
@@ -127,42 +159,32 @@ try {
   assert.notEqual(before, await capture())
   await click('#previous')
   assert.equal(await text('#angle'), '正后')
-  console.log('12 different renders, upholstery, mode retention, custom picker and previous/next OK')
+  console.log('14 different renders, upholstery, mode retention, custom picker and previous/next OK')
+  await checkPicker(page)
   await page.close()
 
-  // Serve build artifacts from local files via interception, without opening a network port.
   const mobile = await browser.newPage({
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true
   })
-  monitor(mobile)
-  // AI modified: test deployment under a subpath and reject accidental copies outside the submodule.
-  const assets = (await readdir('dist/assets')).map((file) => 'assets/' + file)
-  const models = assets.filter((file) => file.endsWith('.glb'))
-  assert.equal(models.length, 1)
-  const master = await readFile('model/assets/yu7.glb')
-  assert((await readFile('dist/' + models[0])).equals(master))
-  assert((await readFile('car.html', 'utf8')).includes(master.toString('base64')))
-  const expected = ['index.html', ...assets]
-  const requests = []
-  await mobile.route('**/*', (route) => {
-    const url = new URL(route.request().url())
-    const path = url.pathname.slice('/car/'.length)
-    if (
-      url.origin !== 'https://showroom.test' ||
-      !url.pathname.startsWith('/car/') ||
-      !expected.includes(path)
-    )
-      return route.abort()
-    requests.push(path)
-    return route.fulfill({ path: resolve('dist', path) })
+  await monitor(mobile)
+  const preset = new URL(site)
+  preset.search = 'mode=cabin&paint=15b1ca&wheels=656a71&leather=802e36'
+  const responses = []
+  mobile.on('response', (response) => {
+    if (/^https?:/.test(response.url())) responses.push(response)
   })
-  await mobile.goto(
-    'https://showroom.test/car/index.html?mode=cabin&paint=15b1ca&wheels=656a71&leather=802e36'
-  )
+  await mobile.goto(preset.href)
   await mobile.waitForSelector('main[aria-busy=false]')
-  assert.deepEqual(requests.sort(), expected.sort())
+  if (!offline) {
+    const assets = await readdir('dist/assets')
+    const expected = [preset.href, ...assets.map((file) => new URL('assets/' + file, site).href)]
+    assert.deepEqual(responses.map((response) => response.url()).sort(), expected.sort())
+    const models = responses.filter((response) => response.url().endsWith('.glb'))
+    assert.equal(models.length, 1)
+    assert((await models[0].body()).equals(master))
+  }
   assert.equal(await mobile.locator('#choice').innerText(), '酒红')
   await mobile.tap('[data-mode=exterior]')
   assert.equal(await mobile.locator('#choice').innerText(), '#15B1CA')
@@ -175,6 +197,10 @@ try {
   const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
   const carShot = () => mobile.screenshot({ clip: { x: 5, y: 240, width: 380, height: 300 } })
   const original = await carShot()
+  await mobile.tap('#environment')
+  assert.notDeepEqual(await carShot(), original)
+  await mobile.tap('#environment')
+  assert.deepEqual(await carShot(), original)
   await touch('touchStart', [
     { x: 120, y: 375, id: 1 },
     { x: 240, y: 375, id: 2 }
@@ -199,7 +225,7 @@ try {
   ]) {
     await mobile.setViewportSize({ width, height })
     const clipped = await mobile.evaluate(() =>
-      [...document.querySelectorAll('button,#custom')]
+      [...document.querySelectorAll('button,#custom,select')]
         .filter((control) => {
           const bounds = control.getBoundingClientRect()
           return (
@@ -214,8 +240,31 @@ try {
     )
     assert.deepEqual(clipped, [], width + 'px')
   }
+  await mobile.setViewportSize({ width: 390, height: 844 })
+  await checkPicker(mobile)
+  await mobile.close()
   assert.deepEqual(errors, [])
-  console.log('dist: GLB request, URL settings, mobile touch drag, pinch, tap and 5 viewport sizes OK')
+  console.log('GLB integrity, URL settings, mobile touch drag, pinch, tap and 5 viewport sizes OK')
+
+  if (!offline) {
+    // AI modified: fail only the first model request and retry from the mounted Vue controls.
+    const retryPage = await browser.newPage()
+    retryPage.on('pageerror', (error) => errors.push(error.message))
+    let attempts = 0
+    await retryPage.route('**/*.glb', (route) => {
+      attempts++
+      return attempts === 1 ? route.fulfill({ status: 503, body: '' }) : route.continue()
+    })
+    await retryPage.goto(preset.href)
+    await retryPage.waitForSelector('#loading[role=alert]')
+    await retryPage.getByRole('button', { name: '重新加载' }).click()
+    await retryPage.waitForSelector('main[aria-busy=false]')
+    assert.equal(attempts, 2)
+    assert.equal(await retryPage.locator('#choice').innerText(), '酒红')
+    assert.deepEqual(errors, [])
+    console.log('Model download retry after HTTP 503 and preset recovery OK')
+  }
 } finally {
   await browser.close()
+  await server?.close()
 }

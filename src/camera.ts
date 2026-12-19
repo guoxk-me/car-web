@@ -1,90 +1,5 @@
 import * as T from 'three'
-
-export type Mode = 'exterior' | 'cabin' | 'space'
-type Point = [number, number, number]
-export type View = {
-  title: string
-  mask: number
-  yaw: number
-  pitch: number
-  span: number
-  height: number
-  center: Point
-  eye?: Point
-}
-
-// AI modified: masks reuse the five Blender scenes. The inside views rotate about the viewer's eye.
-export const views: Record<Mode, View[]> = {
-  exterior: [
-    { title: '前侧', mask: 1, yaw: -0.88, pitch: 0.109, span: 6.27, height: 2.42, center: [-0.31, 0.784, 0] },
-    {
-      title: '正前',
-      mask: 1,
-      yaw: -Math.PI / 2,
-      pitch: 0.055,
-      span: 4.4,
-      height: 2.25,
-      center: [-0.8, 0.8, 0]
-    },
-    { title: '正侧', mask: 1, yaw: 0, pitch: 0.046, span: 6.64, height: 2.36, center: [0, 0.76, 0] },
-    { title: '后侧', mask: 1, yaw: 0.88, pitch: 0.15, span: 6.42, height: 2.55, center: [0.29, 0.79, 0] },
-    { title: '正后', mask: 1, yaw: Math.PI / 2, pitch: 0.066, span: 4.4, height: 2.25, center: [0.8, 0.8, 0] }
-  ],
-  cabin: [
-    {
-      title: '驾驶台',
-      mask: 16,
-      yaw: Math.PI / 2,
-      pitch: 0.31,
-      span: 1.82,
-      height: 1.0,
-      center: [0, 0, 0],
-      eye: [0.666, 1.34, 0]
-    },
-    {
-      title: '后排',
-      mask: 16,
-      yaw: -Math.PI / 2,
-      pitch: 0.31,
-      span: 1.89,
-      height: 1.0,
-      center: [0, 0, 0],
-      eye: [0.112, 1.215, 0]
-    },
-    {
-      title: '座椅侧视',
-      mask: 2,
-      yaw: -0.19,
-      pitch: 0.23,
-      span: 3.15,
-      height: 1.84,
-      center: [0.22, 0.821, 0]
-    }
-  ],
-  space: [
-    { title: '去顶整车', mask: 8, yaw: 0.31, pitch: 1.19, span: 6.35, height: 4.1, center: [0, 0.72, 0] },
-    { title: '内部布局', mask: 2, yaw: 0.36, pitch: 0.56, span: 6.3, height: 3.22, center: [0, 0.7, 0] },
-    {
-      title: '前后备厢',
-      mask: 4,
-      yaw: 0,
-      pitch: Math.PI / 2 - 0.001,
-      span: 5.64,
-      height: 2.25,
-      center: [0, 0.69, 0]
-    },
-    {
-      title: '后备厢',
-      mask: 4,
-      yaw: 1.48,
-      pitch: 0.491,
-      span: 1.29,
-      height: 0.88,
-      center: [0, 0, 0],
-      eye: [3.72, 1.952, 0.19]
-    }
-  ]
-}
+import { views, type View } from './configurator'
 
 const clamp = T.MathUtils.clamp
 
@@ -134,7 +49,7 @@ export function createNavigation(
     let span = size() / zoom
     center.set(...shot.center)
     // Keep the nose and tail in frame when a narrow front view turns side-on.
-    if (shot.mask === 1 && !transition) {
+    if (!shot.eye && shot.mask === 1 && !transition) {
       const across = Math.abs(Math.cos(yaw))
       span = Math.max(span, (4.32 + 1.38 * across) / zoom)
       center.x *= Math.max(0, Math.cos(yaw - shot.yaw)) ** 3
@@ -207,13 +122,17 @@ export function createNavigation(
   }
   // AI modified: pick the actual surface once per close-up so orbiting keeps that part in view.
   function zoomAt(x: number, y: number, factor: number) {
-    if (shot.mask === 1 && zoom <= 1 && zoom * factor > 1) {
+    if (!shot.eye && shot.mask === 1 && zoom <= 1 && zoom * factor > 1) {
       const bounds = canvas.getBoundingClientRect()
       picker.setFromCamera(
         new T.Vector2((2 * (x - bounds.left)) / width - 1, 1 - (2 * (y - bounds.top)) / height),
         camera
       )
-      detail = picker.intersectObject(vehicle).find((hit) => hit.object.visible)?.point
+      detail = picker.intersectObject(vehicle).find(({ object }) => {
+        // AI modified: hidden wheel assemblies must not capture the detail pivot.
+        for (let p: T.Object3D | null = object; p; p = p.parent) if (!p.visible) return false
+        return true
+      })?.point
     }
     change(0, 0, factor)
   }

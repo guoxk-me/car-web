@@ -1,4 +1,67 @@
 import * as T from 'three'
+import { GroundedSkybox } from 'three/addons/objects/GroundedSkybox.js'
+import courtyardUrl from './courtyard.jpg?url'
+
+// AI modified: project the unoccupied courtyard onto the ground plane, so the horizon moves
+// with camera height and all windows and metal reflect the same surrounding architecture.
+export async function loadCourtyard() {
+  const courtyard = new Image()
+  courtyard.src = courtyardUrl
+  await courtyard.decode()
+  return courtyard
+}
+
+function daylight(renderer: T.WebGLRenderer, courtyard: HTMLImageElement) {
+  const sheet = document.createElement('canvas')
+  sheet.width = 1024
+  sheet.height = 512
+  const ctx = sheet.getContext('2d')!
+  // Shift panorama azimuth by +0.18 (~65 deg) so the wrap edge sits well away from straight ahead (-X)
+  // while keeping the sunlit courtyard wall and trees framed behind the car in exterior 3/4 views.
+  const shiftU = 0.18
+  const shiftPx = Math.round(sheet.width * shiftU)
+  ctx.translate(0, sheet.height)
+  ctx.scale(1, -1)
+  ctx.drawImage(courtyard, -shiftPx, 0, sheet.width, sheet.height)
+  ctx.drawImage(courtyard, sheet.width - shiftPx, 0, sheet.width, sheet.height)
+  const pixels = ctx.getImageData(0, 0, sheet.width, sheet.height).data
+  const radiance = new Float32Array(pixels.length)
+  const linear = Array.from({ length: 256 }, (_, i) => new T.Color(i / 255, 0, 0).convertSRGBToLinear().r)
+  // AI modified: expand the sky's highlights separately from the shaded walls. This is
+  // a visual estimate of daylight, not a measured radiance capture.
+  for (let k = 0; k < pixels.length; k += 4) {
+    const sky = T.MathUtils.smoothstep(k / pixels.length, .54, .68)
+    const horizon = T.MathUtils.smoothstep(k / pixels.length, .465, .512)
+    const gain = 1.04 + .48 * horizon + sky * (1.24 + 2.4 * linear[pixels[k]] ** 4)
+    for (let ch = 0; ch < 3; ch++) radiance[k + ch] = linear[pixels[k + ch]] * gain
+    radiance[k + 3] = 1
+  }
+  const panorama = new T.Texture(courtyard)
+  panorama.colorSpace = T.SRGBColorSpace
+  panorama.wrapS = T.RepeatWrapping
+  panorama.needsUpdate = true
+  const sky = new GroundedSkybox(panorama, 2.65, 22, 80)
+  sky.position.y = 2.646
+  sky.rotation.y = shiftU * Math.PI * 2
+  sky.renderOrder = -3
+  sky.material.customProgramCacheKey = () => 'yu7-courtyard-sky'
+  sky.material.onBeforeCompile = shader => {
+    // AI modified: keep the out-of-focus garden soft while retaining aggregate near the tyres.
+    // Avoid symmetric mirroring across u=0/1; softly feather only a narrow 1.2% wrap seam.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      float garden = smoothstep(.35, .465, vMapUv.y);
+      float lod = mix(0., 1.25, garden);
+      vec3 courtyard = textureLod(map, vMapUv, lod).rgb;
+      float edge = min(vMapUv.x, 1. - vMapUv.x);
+      if (edge < .014) {
+        vec3 wrapSample = textureLod(map, vec2(fract(vMapUv.x + .014), vMapUv.y), lod + 1.0).rgb;
+        courtyard = mix(wrapSample, courtyard, smoothstep(0., .014, edge));
+      }
+      diffuseColor.rgb *= mix(courtyard, vec3(dot(courtyard, vec3(.2126,.7152,.0722))), .14);
+    `)
+  }
+  return { sky, panorama, environment: prefilter(renderer, radiance, sheet.width, sheet.height) }
+}
 
 // AI modified: a self-contained HDR light rig gives every paint colour the same reflections, even offline.
 function softboxes(renderer: T.WebGLRenderer) {
@@ -14,22 +77,30 @@ function softboxes(renderer: T.WebGLRenderer) {
       const x = Math.cos(angle) * Math.cos(elevation)
       const z = Math.sin(angle) * Math.cos(elevation)
       // AI modified: keep the horizon dark between long softboxes so the waist and wheel faces read separately.
-      const floor = 0.088 + 0.39 * Math.max(0, -y)
-      const strip = y - 0.32 + 0.16 * x - 0.018 * z
-      const shoulder = (1.24 + 2.35 * z * z) * gaussian(strip, strip < 0 ? 0.025 : 0.14)
-      const skylight = 2.35 * gaussian(z + 0.18, 0.48) * gaussian(y - 0.98, 0.2)
-      const rim = 4.6 * gaussian(y - 0.72 - 0.13 * x, 0.037) * z * z
-      const wall = gaussian(y + 0.19, 0.09) * gaussian(x - 0.12, 0.75)
+      const floor = 0.049 + 0.255 * Math.max(0, -y)
+      const strip = y - 0.35 + 0.096 * x - 0.045 * z
+      const shoulder = (1.15 + 3.98 * z * z) * gaussian(Math.max(0, Math.abs(strip - .065) - .067), .024)
+        * (1 - .86 * T.MathUtils.smoothstep(Math.abs(x), .71, .756))
+      const skylight = 1.35 * gaussian(z + 0.18, 0.56) * gaussian(y - 0.98, 0.2)
+      const rim = 5.7 * gaussian(y - 0.72 - 0.13 * x, 0.028) * z * z
+      const wall = 0.55 * gaussian(y + 0.25, 0.146) * gaussian(x - 0.12, 0.75)
       const key = 3.6 * gaussian(x + 0.72, 0.28) * gaussian(y - 0.51, 0.24) * Math.max(0, z)
-      const panel = 3.75 * gaussian(x - 0.33, 0.53) * gaussian(y - 0.125 + x * 0.052, 0.06) * z * z
-      const light = floor + shoulder + skylight + rim + wall + key + panel
+      const panel = 2.4 * gaussian(x - 0.42, 0.56) * gaussian(y - 0.125 + x * 0.052, 0.06) * z * z
+      // AI modified: narrow horizontal strips expose the door undercut and separate the two arch lips.
+      const upper = 3.85 * gaussian(y - .65 + .14 * x, .098) * gaussian(z, .59)
+      const lower = 3.1 * gaussian(y + .098 - .09 * x, .087) * gaussian(x - .63, .39) * z * z
+      const light = floor + shoulder + skylight + rim + wall + key + panel + upper + lower
       const k = (j * width + i) * 4
-      radiance[k] = light * (0.99 - z * 0.04)
+      radiance[k] = light * (0.975 - z * 0.04) + shoulder * .057
       radiance[k + 1] = light
-      radiance[k + 2] = light * (1.035 + z * 0.04)
+      radiance[k + 2] = light * (1.055 + z * 0.04) - shoulder * .092
       radiance[k + 3] = 1
     }
   }
+  return prefilter(renderer, radiance, width, height)
+}
+
+function prefilter(renderer: T.WebGLRenderer, radiance: Float32Array, width: number, height: number) {
   const texture = new T.DataTexture(radiance, width, height, T.RGBAFormat, T.FloatType)
   texture.mapping = T.EquirectangularReflectionMapping
   texture.needsUpdate = true
@@ -47,19 +118,19 @@ function backdrop() {
   const ctx = sheet.getContext('2d')!
   const wall = ctx.createLinearGradient(0, 0, 0, 1200)
   for (const [offset, color] of [
-    [0, '#e4e9ee'],
-    [0.39, '#c2cbd3'],
-    [0.497, '#aeb9c1'],
-    [0.56, '#c7cfd4'],
-    [0.76, '#e4e8eb'],
-    [1, '#f6f7f8']
+    [0, '#111419'],
+    [0.39, '#313844'],
+    [0.497, '#515966'],
+    [0.56, '#343b42'],
+    [0.76, '#242930'],
+    [1, '#13171d']
   ] as const)
     wall.addColorStop(offset, color)
   ctx.fillStyle = wall
   ctx.fillRect(0, 0, 1800, 1200)
   ctx.scale(1.7, 1)
   const glow = ctx.createRadialGradient(770, 340, 65, 770, 340, 635)
-  glow.addColorStop(0, '#ffffffe5')
+  glow.addColorStop(0, '#a2acb643')
   glow.addColorStop(1, '#ffffff00')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, 1100, 1200)
@@ -93,24 +164,33 @@ function contactPatch() {
     ctx.fillRect(-1, -1, 2, 2)
     ctx.restore()
   }
-  // AI modified: the flat undertray occludes a wider area than the two axles. Keep the tyre contacts sharp.
-  shade(0.1, -0.08, 3.72, 1.78, 0.29)
-  for (const x of [-1.55, -0.78, 0, 0.78, 1.55]) {
-    shade(x, 0, 1.38, 1.28, 0.66)
-    shade(x, 0, 1.03, 0.96, 0.72)
-  }
-  for (const x of [-1.5, 1.5]) {
-    for (const z of [-0.848, 0.848]) {
-      shade(x, z, 0.67, 0.43, 0.52)
-      shade(x, z, 0.34, 0.22, 0.86)
-      shade(x, z, 0.17, 0.16, 1)
+  const texture = new T.CanvasTexture(sheet)
+  let frontWheelId: number | undefined
+  // AI modified: repaint the same texture when the axle assembly changes, using its actual track and tyre widths.
+  function updateContacts(wheels: T.Group) {
+    const front = wheels.children[0]
+    if (!front || frontWheelId === front.id) return
+    frontWheelId = front.id
+    ctx.clearRect(-4, -2.5, 8, 5)
+    shade(0.1, -0.08, 3.38, 1.52, 0.18)
+    for (const x of [-1.55, -0.78, 0, 0.78, 1.55]) {
+      shade(x, 0, 1.31, 1.18, 0.54)
+      shade(x, 0, 1.03, 0.96, 0.72)
     }
+    for (const wheel of wheels.children) {
+      const { x, z } = wheel.position
+      const halfWidth = Number(wheel.userData.width) / 2
+      shade(x, z, 0.67, halfWidth + 0.30, 0.52)
+      shade(x, z, 0.34, halfWidth + 0.09, 0.86)
+      shade(x, z, 0.17, halfWidth + 0.03, 1)
+    }
+    texture.needsUpdate = true
   }
   const ground = new T.Mesh(
     new T.PlaneGeometry(8, 5),
     new T.MeshBasicMaterial({
-      map: new T.CanvasTexture(sheet),
-      color: 0x343841,
+      map: texture,
+      color: 0x202c38,
       transparent: true,
       depthWrite: false,
       toneMapped: false
@@ -119,38 +199,75 @@ function contactPatch() {
   ground.rotation.x = -Math.PI / 2
   ground.position.y = -0.001
   ground.renderOrder = -1
-  return ground
+  return { ground, updateContacts }
 }
 
-export function prepareStudio(renderer: T.WebGLRenderer) {
+export function prepareStudio(renderer: T.WebGLRenderer, courtyard: HTMLImageElement) {
   const scene = new T.Scene()
-  scene.background = backdrop()
-  const environment = softboxes(renderer)
-  scene.environment = environment.texture
-  scene.environmentIntensity = 0.98
-  const key = new T.DirectionalLight(0xfffaf3, 0.96)
-  key.position.set(-3, 5, 4)
-  const fill = new T.DirectionalLight(0xe0edff, 0.31)
+  const day = daylight(renderer, courtyard)
+  const wall = backdrop()
+  let boxes: T.WebGLRenderTarget | undefined
+  const key = new T.DirectionalLight(0xfff4e8, 2.4)
+  key.position.set(-3.9, 5.6, 2.9)
+  const fill = new T.DirectionalLight(0xe0edff, 0.26)
   fill.position.set(2, 4, -3)
-  // AI modified: only a change of visible car parts invalidates the parked car's shadow.
   renderer.shadowMap.enabled = true
   renderer.shadowMap.autoUpdate = false
+  renderer.shadowMap.type = T.PCFShadowMap
   key.castShadow = true
   key.shadow.mapSize.set(2048, 2048)
-  Object.assign(key.shadow.camera, { left: -3, right: 3, bottom: -2, top: 3, near: 3, far: 11 })
+  Object.assign(key.shadow.camera, { left: -3.2, right: 3.2, bottom: -3, top: 3.4, near: 3, far: 12 })
   key.shadow.camera.updateProjectionMatrix()
-  key.shadow.normalBias = 0.004
-  key.shadow.radius = 4
-  const ground = contactPatch()
-  scene.add(key, fill, ground)
-  // AI modified: generated render targets belong to this viewer instance.
+  key.shadow.normalBias = .018
+  key.shadow.bias = -.0002
+  key.shadow.radius = 4.5
+  const { ground, updateContacts } = contactPatch()
+  // AI modified: cast each equipped silhouette onto the pavement in addition to tyre contact occlusion.
+  const shadow = new T.Mesh(new T.PlaneGeometry(10, 8), new T.ShadowMaterial({ color: 0x172033 }))
+  shadow.receiveShadow = true
+  shadow.material.depthWrite = false
+  shadow.renderOrder = -2
+  shadow.position.z = -.001
+  ground.add(shadow)
+  scene.add(key, fill, ground, day.sky)
+  const neutral = new T.Color(0xdce1e5)
+  let dark = false
+  let isolated = false
+  function updateBackground() {
+    // AI modified: show removed seats and luggage cutaways on an inspection background.
+    scene.background = dark ? wall : isolated ? neutral : null
+    day.sky.visible = !dark && !isolated
+  }
+  function setDark(isDark: boolean) {
+    if (isDark) boxes ??= softboxes(renderer)
+    scene.environment = isDark && boxes ? boxes.texture : day.environment.texture
+    scene.environmentIntensity = isDark ? .87 : 1.04
+    dark = isDark
+    updateBackground()
+    key.intensity = isDark ? .68 : 2.4
+    shadow.material.opacity = isDark ? .35 : .58
+    renderer.shadowMap.needsUpdate = true
+  }
+  setDark(false)
+  // AI modified: meter the bright surroundings through the windscreen from inside the cabin.
+  function setInterior(inside: boolean, cutaway = false) {
+    isolated = cutaway
+    updateBackground()
+    day.sky.material.color.setScalar(inside ? 1.65 : 1)
+  }
   function dispose() {
     key.shadow.dispose()
-    environment.dispose()
-    if (scene.background instanceof T.Texture) scene.background.dispose()
+    boxes?.dispose()
+    day.environment.dispose()
+    day.panorama.dispose()
+    day.sky.geometry.dispose()
+    day.sky.material.dispose()
+    wall.dispose()
+    shadow.geometry.dispose()
+    shadow.material.dispose()
     ground.material.map?.dispose()
     ground.material.dispose()
     ground.geometry.dispose()
   }
-  return { scene, ground, dispose }
+  return { scene, ground, sky: day.sky, setDark, setInterior, updateContacts, dispose }
 }

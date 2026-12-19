@@ -1,31 +1,35 @@
 import assert from 'node:assert/strict'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
+import { build } from 'vite'
 
-// AI modified: package exactly the resources Vite built, without a separate model copy in the frontend.
-const files = await readdir('dist/assets')
-function asset(extension) {
-  const matches = files.filter((file) => file.endsWith(extension))
+// AI modified: isolate the single-file export so it never reads or replaces the deployed site.
+const bundle = await build({
+  build: {
+    write: false,
+    modulePreload: false,
+    cssCodeSplit: false,
+    // AI modified: embed both the mesh and the original reflection environment for offline viewing.
+    assetsInlineLimit: (filename) => /\.glb$|courtyard\.jpg$/.test(filename) ? true : undefined,
+    rolldownOptions: { output: { codeSplitting: false } }
+  }
+})
+const files = [bundle].flat().flatMap((output) => output.output)
+function content(extension) {
+  const matches = files.filter((file) => file.fileName.endsWith(extension))
   assert.equal(matches.length, 1, '离线版需要一个 ' + extension + ' 资源，请核对 Vite 打包设置')
-  return './assets/' + matches[0]
+  const [file] = matches
+  return file.type === 'chunk' ? file.code : Buffer.from(file.source).toString('utf8')
 }
-const js = asset('.js')
-const css = asset('.css')
-const [page, script, styles, model, licenses] = await Promise.all([
-  readFile('dist/index.html', 'utf8'),
-  readFile('dist/' + js, 'utf8'),
-  readFile('dist/' + css, 'utf8'),
-  readFile('dist/' + asset('.glb')),
-  readFile('dist/licenses.md', 'utf8')
-])
+const page = content('index.html')
+const script = content('.js')
+const styles = content('.css')
+const licenses = content('licenses.md')
+assert.equal(files.length, 4, '离线版存在未嵌入的外部资源')
 
-// Inline modules defer execution until the HTML and embedded GLB have been read.
 const standalone = page
   .replace(
     /<script\b[^>]*\bsrc="[^"]+\.js"[^>]*><\/script>/,
     () =>
-      '<script type="application/octet-stream" id="model">' +
-      model.toString('base64') +
-      '</script>\n' +
       '<script type="text/plain" id="licenses">' +
       licenses.replaceAll('</script', '<\\/script') +
       '</script>\n' +
@@ -34,11 +38,6 @@ const standalone = page
       '</script>'
   )
   .replace(/<link\b[^>]*\bhref="[^"]+\.css"[^>]*>/, () => '<style>' + styles + '</style>')
-assert(
-  standalone.includes('id="model"') &&
-    standalone.includes('<style>') &&
-    !standalone.includes('src="' + js + '"') &&
-    !standalone.includes('href="' + css + '"')
-)
+assert(standalone.includes('id="licenses"') && standalone.includes('<style>'))
 await writeFile('car.html', standalone)
 console.log('car.html  ' + (Buffer.byteLength(standalone) / 1048576).toFixed(2) + ' MiB')

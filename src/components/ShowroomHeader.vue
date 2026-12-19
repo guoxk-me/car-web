@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import type { Mode } from '../camera'
+import type { Mode } from '../configurator'
+import { editions, type Edition } from '../options'
 
-defineProps<{ mode: Mode }>()
-const emit = defineEmits<{ mode: [mode: Mode]; save: []; notice: [message: string] }>()
+defineProps<{ mode: Mode; edition: Edition; isDark: boolean }>()
+const emit = defineEmits<{ mode: [mode: Mode]; trim: [trim: string]; environment: []; save: []; notice: [message: string] }>()
 const modes = { exterior: '外观', cabin: '内饰', space: '空间' } satisfies Record<Mode, string>
 const canFullscreen = document.fullscreenEnabled
 const isFullscreen = shallowRef(Boolean(document.fullscreenElement))
@@ -40,7 +41,15 @@ async function toggleFullscreen() {
           <path d="M75.6 0H102v5l-15.7 17h-9.1L92.4 5.7H75.6Z" />
         </g>
       </svg>
-      <span>2026 款后驱标准版</span>
+      <!-- AI modified: the displayed edition is the active trim, independent of the camera. -->
+      <label class="selector trim">
+        {{ edition.title }}
+        <select id="trim" :value="edition.trim" aria-label="车型版本" @change="emit('trim', ($event.target as HTMLSelectElement).value)">
+          <option v-for="entry in editions" :key="entry.trim" :value="entry.trim">
+            {{ entry.year }} · {{ entry.title }}
+          </option>
+        </select>
+      </label>
     </div>
     <nav aria-label="选择展示空间">
       <button
@@ -54,6 +63,18 @@ async function toggleFullscreen() {
       </button>
     </nav>
     <div class="actions">
+      <!-- AI modified: retain the same camera for a direct daylight and studio comparison. -->
+      <button
+        id="environment" :aria-pressed="isDark" aria-label="暗棚模式"
+        :title="isDark ? '切换至户外日光' : '切换至暗棚'" @click="emit('environment')"
+      >
+        <svg v-if="isDark" viewBox="0 0 24 24"><path d="M20.6 14A9 9 0 0 1 10 3.4 9 9 0 1 0 20.6 14Z" /></svg>
+        <svg v-else viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.5 1.5m11.2 11.2 1.5 1.5M4.9 19.1l1.5-1.5M17.6 6.4l1.5-1.5" />
+        </svg>
+        <span>{{ isDark ? '暗棚' : '日光' }}</span>
+      </button>
       <button id="save" @click="emit('save')" aria-label="保存图片" title="保存图片">
         <svg viewBox="0 0 24 24">
           <path
