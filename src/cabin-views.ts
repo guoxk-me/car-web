@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { prepareStudio } from './studio'
+import { setWindowView, windowTints } from './finishes'
 
 const wallpapers: Record<string, [string, string, string]> = {
   '09': ['#8896b8', '#42527a', '#1d253d'],
@@ -60,6 +61,39 @@ export function cabinViews(car: T.Group, studio: ReturnType<typeof prepareStudio
   modelCamera.lookAt(-.25, .72, 0)
   const isInterior = { value: false }
   const isMap = { value: false }
+  // AI modified: a courtyard reflection alone omits the rear doors and haunches.
+  // Capture the equipped body from each mirror when the cabin configuration changes.
+  const sideCamera = new T.PerspectiveCamera(31, 1.8, .045, 40)
+  const sideViews = ['Mirror | driver', 'Mirror | passenger'].flatMap(name => {
+    const glass = face(name)
+    if (!glass) return []
+    const target = new T.WebGLRenderTarget(324, 180, { type: T.HalfFloatType })
+    const center = new T.Vector3()
+    const size = new T.Vector3()
+    glass.material.customProgramCacheKey = () => 'yu7-door-mirror'
+    glass.material.onBeforeCompile = shader => {
+      shader.uniforms.sideView = { value: target.texture }
+      shader.uniforms.mirrorCenter = { value: center }
+      shader.uniforms.mirrorSize = { value: size }
+      shader.uniforms.interiorView = isInterior
+      const varying = 'varying vec2 mirrorUv;\n'
+      shader.vertexShader = varying + 'uniform vec3 mirrorCenter, mirrorSize;\n' +
+        shader.vertexShader.replace('#include <project_vertex>', `
+          #include <project_vertex>
+          vec3 offset = (modelMatrix * vec4(transformed, 1.)).xyz - mirrorCenter;
+          mirrorUv = .5 + offset.zy / max(mirrorSize.zy, vec2(.001));`)
+      shader.fragmentShader = varying + 'uniform sampler2D sideView; uniform bool interiorView;\n' +
+        shader.fragmentShader.replace('#include <opaque_fragment>', `
+          if (interiorView) {
+            vec2 uv = mirrorUv - .5;
+            uv *= .92 + .16 * dot(uv, uv);
+            vec3 reflection = texture2D(sideView, .5 + uv).rgb;
+            outgoingLight = reflection * vec3(.61, .65, .69) + outgoingLight * .09;
+          }
+          #include <opaque_fragment>`)
+    }
+    return [{ glass, target, center, size }]
+  })
   mirror.material.customProgramCacheKey = () => 'yu7-rearview-mirror'
   mirror.material.onBeforeCompile = shader => {
     shader.uniforms.rearView = { value: rear.texture }
@@ -98,10 +132,10 @@ export function cabinViews(car: T.Group, studio: ReturnType<typeof prepareStudio
   car.traverse(node => {
     if (!(node instanceof T.Mesh) || !(node.material instanceof T.MeshStandardMaterial)) return
     if (Number.isInteger(node.userData.sceneMask)) carMeshes.push(node)
-    const code = node.material.name.split(' ')[0]
-    if (['05a', '05b', '05c'].includes(code) && !seenGlass.has(node.material)) {
+    const tint = windowTints.get(node.material.name.split(' ')[0])
+    if (tint && !seenGlass.has(node.material)) {
       seenGlass.add(node.material)
-      glassMats.push({ m: node.material, extOpacity: code === '05a' ? 0.745 : code === '05b' ? 0.795 : 0.88 })
+      glassMats.push({ m: node.material, extOpacity: tint.exterior })
     }
   })
 
@@ -121,34 +155,51 @@ export function cabinViews(car: T.Group, studio: ReturnType<typeof prepareStudio
     const receivers: T.Object3D[] = wheels ? [mirror, screen, ground, sky, wheels] : [mirror, screen, ground, sky]
     const visible = receivers.map(mesh => mesh.visible)
     const meshVisible = carMeshes.map(m => m.visible)
-    const glassOpacity = glassMats.map(g => g.m.opacity)
+    const glassViews = glassMats.map(({ m }) => ({ opacity: m.opacity, side: m.side }))
     const clear = renderer.getClearColor(new T.Color())
     const alpha = renderer.getClearAlpha()
     // Suppress both receivers and reset skybox boost so rearview mirror doesn't clip to blown-out white.
     mirror.visible = screen.visible = ground.visible = false
     sky.material.color.setScalar(1)
     try {
+      // AI modified: the mirror cameras must not sample each other's previous frame.
+      isInterior.value = false
+      for (const { glass } of sideViews) glass.visible = false
       new T.Box3().setFromObject(mirror).getCenter(rearCamera.position)
       rearCamera.lookAt(1.8, 1.142, 0)
       renderer.setRenderTarget(rear)
       renderer.render(scene, rearCamera)
 
-      // Render the infotainment 3D vehicle preview with complete exterior body (mask=1) and solid tinted glass.
-      scene.background = null
-      sky.visible = false
+      // The small cameras share a complete car even from a cutaway view.
       if (wheels) wheels.visible = true
-      ground.visible = false
       for (const m of carMeshes) {
         if (m === mirror || m === screen) continue
-        if (m.userData.mounted !== false && (m.userData.sceneMask & 1)) m.visible = true
+        // AI modified: exclude cutaway-only parts from the car shown on the LCD.
+        m.visible = m.userData.mounted !== false && !!(m.userData.sceneMask & 1)
       }
-      for (const g of glassMats) g.m.opacity = g.extOpacity
+      for (const g of glassMats) setWindowView(g.m, g.extOpacity, T.FrontSide)
+      for (const { glass } of sideViews) glass.visible = false
+      ground.visible = true
+      for (const { glass, target, center, size } of sideViews) {
+        const bounds = new T.Box3().setFromObject(glass)
+        bounds.getCenter(center)
+        bounds.getSize(size)
+        sideCamera.position.copy(center)
+        sideCamera.lookAt(center.x + 1, center.y - .14, center.z + .26 * Math.sign(center.z))
+        renderer.setRenderTarget(target)
+        renderer.render(scene, sideCamera)
+      }
+      for (const { glass } of sideViews)
+        glass.visible = glass.userData.mounted !== false && !!(glass.userData.sceneMask & 1)
+      scene.background = null
+      sky.visible = ground.visible = false
       renderer.setClearColor(0, 0)
       renderer.setRenderTarget(preview)
       renderer.render(scene, modelCamera)
     } finally {
+      isInterior.value = inside
       carMeshes.forEach((m, index) => { m.visible = meshVisible[index] })
-      glassMats.forEach((g, index) => { g.m.opacity = glassOpacity[index] })
+      glassMats.forEach(({ m }, index) => setWindowView(m, glassViews[index].opacity, glassViews[index].side))
       receivers.forEach((mesh, index) => { mesh.visible = visible[index] })
       sky.material.color.setScalar(skyScalar)
       scene.background = background
@@ -159,6 +210,7 @@ export function cabinViews(car: T.Group, studio: ReturnType<typeof prepareStudio
   }
 
   function dispose() {
+    for (const { target } of sideViews) target.dispose()
     wallpaper.dispose()
     rear.dispose()
     preview.dispose()

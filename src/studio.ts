@@ -46,9 +46,12 @@ function daylight(renderer: T.WebGLRenderer, courtyard: HTMLImageElement) {
   sky.renderOrder = -3
   sky.material.customProgramCacheKey = () => 'yu7-courtyard-sky'
   sky.material.onBeforeCompile = shader => {
-    // AI modified: keep the out-of-focus garden soft while retaining aggregate near the tyres.
-    // Avoid symmetric mirroring across u=0/1; softly feather only a narrow 1.2% wrap seam.
-    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+    // AI modified: lock fine aggregate to the floor and fade it out below the pixel footprint.
+    const groundVarying = 'varying vec2 groundPoint;\n'
+    shader.vertexShader = groundVarying + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n groundPoint = position.xz;'
+    )
+    shader.fragmentShader = groundVarying + shader.fragmentShader.replace('#include <map_fragment>', `
       float garden = smoothstep(.35, .465, vMapUv.y);
       float lod = mix(0., 1.25, garden);
       vec3 courtyard = textureLod(map, vMapUv, lod).rgb;
@@ -56,6 +59,13 @@ function daylight(renderer: T.WebGLRenderer, courtyard: HTMLImageElement) {
       if (edge < .014) {
         vec3 wrapSample = textureLod(map, vec2(fract(vMapUv.x + .014), vMapUv.y), lod + 1.0).rgb;
         courtyard = mix(wrapSample, courtyard, smoothstep(0., .014, edge));
+      }
+      float aggregate = (1. - garden) * (1. - smoothstep(.0012, .0045, length(fwidth(groundPoint))));
+      if (aggregate > 0.) {
+        vec3 seed = fract(floor(groundPoint.xyx * 215.) * vec3(.1031, .11369, .13787));
+        seed += dot(seed, seed.yzx + 31.32);
+        float grain = fract((seed.x + seed.y) * seed.z);
+        courtyard *= 1. + aggregate * (grain - .5) * .26;
       }
       diffuseColor.rgb *= mix(courtyard, vec3(dot(courtyard, vec3(.2126,.7152,.0722))), .14);
     `)
@@ -76,19 +86,17 @@ function softboxes(renderer: T.WebGLRenderer) {
       const angle = (i / width - 0.5) * Math.PI * 2
       const x = Math.cos(angle) * Math.cos(elevation)
       const z = Math.sin(angle) * Math.cos(elevation)
-      // AI modified: keep the horizon dark between long softboxes so the waist and wheel faces read separately.
-      const floor = 0.049 + 0.255 * Math.max(0, -y)
-      const strip = y - 0.35 + 0.096 * x - 0.045 * z
-      const shoulder = (1.15 + 3.98 * z * z) * gaussian(Math.max(0, Math.abs(strip - .065) - .067), .024)
-        * (1 - .86 * T.MathUtils.smoothstep(Math.abs(x), .71, .756))
-      const skylight = 1.35 * gaussian(z + 0.18, 0.56) * gaussian(y - 0.98, 0.2)
-      const rim = 5.7 * gaussian(y - 0.72 - 0.13 * x, 0.028) * z * z
-      const wall = 0.55 * gaussian(y + 0.25, 0.146) * gaussian(x - 0.12, 0.75)
-      const key = 3.6 * gaussian(x + 0.72, 0.28) * gaussian(y - 0.51, 0.24) * Math.max(0, z)
-      const panel = 2.4 * gaussian(x - 0.42, 0.56) * gaussian(y - 0.125 + x * 0.052, 0.06) * z * z
-      // AI modified: narrow horizontal strips expose the door undercut and separate the two arch lips.
-      const upper = 3.85 * gaussian(y - .65 + .14 * x, .098) * gaussian(z, .59)
-      const lower = 3.1 * gaussian(y + .098 - .09 * x, .087) * gaussian(x - .63, .39) * z * z
+      const floor = .028 + .14 * Math.max(0, -y)
+      // AI modified: the nearly vertical doors return a lower strip than the curved roof rails.
+      const strip = y + .014 + .025 * x
+      const shoulder = 6.3 * gaussian(strip, .049) * T.MathUtils.smoothstep(Math.abs(z), .28, .59)
+      const skylight = .63 * gaussian(z + .18, .56) * gaussian(y - .98, .2)
+      const rim = 5.4 * gaussian(y - .72 - .13 * x, .032) * z * z
+      const wall = .28 * gaussian(y + .29, .156) * gaussian(x - .12, .75)
+      const key = 2.6 * gaussian(x + .72, .28) * gaussian(y - .51, .22) * Math.max(0, z)
+      const panel = 2.6 * gaussian(x - .35, .62) * gaussian(y - .38 + x * .042, .096) * z * z
+      const upper = 1.25 * gaussian(y - .74 + .046 * x, .11) * gaussian(z, .59)
+      const lower = 1.25 * gaussian(y + .32 - .08 * x, .101) * gaussian(x - .63, .39) * z * z
       const light = floor + shoulder + skylight + rim + wall + key + panel + upper + lower
       const k = (j * width + i) * 4
       radiance[k] = light * (0.975 - z * 0.04) + shoulder * .057
@@ -118,11 +126,11 @@ function backdrop() {
   const ctx = sheet.getContext('2d')!
   const wall = ctx.createLinearGradient(0, 0, 0, 1200)
   for (const [offset, color] of [
-    [0, '#111419'],
-    [0.39, '#313844'],
-    [0.497, '#515966'],
-    [0.56, '#343b42'],
-    [0.76, '#242930'],
+    [0, '#0a0d12'],
+    [0.39, '#10141a'],
+    [0.497, '#151b23'],
+    [0.56, '#20262f'],
+    [0.76, '#212730'],
     [1, '#13171d']
   ] as const)
     wall.addColorStop(offset, color)
@@ -130,7 +138,7 @@ function backdrop() {
   ctx.fillRect(0, 0, 1800, 1200)
   ctx.scale(1.7, 1)
   const glow = ctx.createRadialGradient(770, 340, 65, 770, 340, 635)
-  glow.addColorStop(0, '#a2acb643')
+  glow.addColorStop(0, '#a2acb613')
   glow.addColorStop(1, '#ffffff00')
   ctx.fillStyle = glow
   ctx.fillRect(0, 0, 1100, 1200)
@@ -222,6 +230,35 @@ export function prepareStudio(renderer: T.WebGLRenderer, courtyard: HTMLImageEle
   key.shadow.bias = -.0002
   key.shadow.radius = 4.5
   const { ground, updateContacts } = contactPatch()
+  // AI modified: keep the studio pool of light fixed to the wheels when orbiting or zooming.
+  const floor = new T.Mesh(new T.PlaneGeometry(16, 16), new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 floorPoint;
+      void main() {
+        floorPoint = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 floorPoint;
+      void main() {
+        float radius = length(floorPoint * vec2(.8, 1.));
+        float edge = 1. - smoothstep(3.4, 6.3, radius);
+        float pool = exp(-.16 * dot(floorPoint, floorPoint));
+        float bounce = exp(-.60 * pow(abs(floorPoint.x - 1.5), 2.));
+        vec3 seed = fract(floor(floorPoint.xyx * 95.) * vec3(.1031, .11369, .13787));
+        seed += dot(seed, seed.yzx + 31.32);
+        float grain = fract((seed.x + seed.y) * seed.z) - .5;
+        float fade = 1. - smoothstep(.004, .018, length(fwidth(floorPoint)));
+        float light = (.023 + .074 * pool + .045 * bounce) * (1. + grain * fade * .42);
+        gl_FragColor = vec4(vec3(.86, .93, 1.06) * light, edge);
+        #include <colorspace_fragment>
+      }`
+  }))
+  floor.position.z = -.002
+  floor.renderOrder = -3
+  ground.add(floor)
   // AI modified: cast each equipped silhouette onto the pavement in addition to tyre contact occlusion.
   const shadow = new T.Mesh(new T.PlaneGeometry(10, 8), new T.ShadowMaterial({ color: 0x172033 }))
   shadow.receiveShadow = true
@@ -243,6 +280,7 @@ export function prepareStudio(renderer: T.WebGLRenderer, courtyard: HTMLImageEle
     scene.environment = isDark && boxes ? boxes.texture : day.environment.texture
     scene.environmentIntensity = isDark ? .87 : 1.04
     dark = isDark
+    floor.visible = dark
     updateBackground()
     key.intensity = isDark ? .68 : 2.4
     shadow.material.opacity = isDark ? .35 : .58
@@ -265,6 +303,8 @@ export function prepareStudio(renderer: T.WebGLRenderer, courtyard: HTMLImageEle
     wall.dispose()
     shadow.geometry.dispose()
     shadow.material.dispose()
+    floor.geometry.dispose()
+    floor.material.dispose()
     ground.material.map?.dispose()
     ground.material.dispose()
     ground.geometry.dispose()

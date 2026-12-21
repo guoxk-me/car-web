@@ -5,6 +5,22 @@ import { hasEquipment, prepareExterior, lampBloom } from './exterior'
 import { prepareCabin } from './cabin'
 import type { FactorySpec } from './options'
 
+// AI modified: the panoramic roof and privacy glass should obscure the seats more than the windscreen.
+// The dashboard's exterior camera uses the same tint and face selection as the full-size car.
+export const windowTints = new Map([
+  ['05a', { exterior: .813, interior: .075 }],
+  ['05b', { exterior: .89, interior: .155 }],
+  ['05c', { exterior: .963, interior: .32 }]
+])
+
+export function setWindowView(glass: T.MeshStandardMaterial, opacity: number, side: T.Side) {
+  glass.opacity = opacity
+  if (glass.side !== side) {
+    glass.side = side
+    glass.needsUpdate = true
+  }
+}
+
 export function prepareCar(car: T.Group) {
   const meshes: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = []
   const finishes = new Set<T.MeshStandardMaterial>()
@@ -104,14 +120,14 @@ export function prepareCar(car: T.Group) {
       }
       node.material = material = finish
     } else if (material.transparent) {
-      const isWindow = ['05a', '05b', '05c'].includes(code)
+      const isWindow = windowTints.has(code)
       // Disable depthWrite on exterior glazing so overlapping windows never draw-order-cull each other.
       material.depthWrite = !isWindow
       material.forceSinglePass = true
       material.metalness = isWindow ? 0.04 : 0.08
       material.roughness = isWindow ? 0.032 : 0.068
       if (isWindow) {
-        material.color.set(code === '05a' ? '#1c3335' : '#101d21')
+        material.color.set(code === '05a' ? '#132328' : '#0b151b')
         material.customProgramCacheKey = () => 'yu7-window-glass'
         // Energy-conserving grazing Fresnel reflection outside; clean clear view from inside the cabin.
         material.onBeforeCompile = (shader) => {
@@ -120,9 +136,9 @@ export function prepareCar(car: T.Group) {
             `float grazing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
              float fresnel = pow(grazing, 2.8);
              float extMask = smoothstep(.2, .65, opacity);
-             outgoingLight += reflectedLight.indirectSpecular * (.32 + .68 * fresnel) * extMask * (1. - opacity);
-             outgoingLight *= mix(vec3(1.), vec3(.84, 1.02, .95), smoothstep(.35, .7, opacity));
-             diffuseColor.a = mix(opacity, .96, fresnel * extMask);
+             // AI modified: roll off sky highlights while preserving the grazing reflection.
+             outgoingLight *= mix(1., .58 + .42 * fresnel, extMask);
+             diffuseColor.a = mix(opacity, .99, fresnel * extMask);
              #include <opaque_fragment>`
           )
         }
@@ -198,9 +214,8 @@ export function prepareCar(car: T.Group) {
     }
     for (const m of finishes) {
       const key = m.name.split(' ')[0]
-      if (key === '05a') m.opacity = inside ? 0.075 : 0.745
-      if (key === '05b') m.opacity = inside ? 0.155 : 0.795
-      if (key === '05c') m.opacity = inside ? 0.32 : 0.88
+      const tint = windowTints.get(key)
+      if (tint) setWindowView(m, inside ? tint.interior : tint.exterior, inside ? T.DoubleSide : T.FrontSide)
       if (key === '13') {
         m.emissiveIntensity = 0
         m.color.set('#711217')

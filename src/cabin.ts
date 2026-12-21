@@ -403,7 +403,14 @@ export function prepareCabin(meshes: InteriorMesh[], bodyDrop = { value: 0 }) {
         m.color.set(hide)
         m.roughness = alcantara ? .84 : .5
       }
-      if (n.endsWith('| hub')) m.color.set(steering || theme === '12' ? '#2b2d35' : dash)
+      // AI modified: blind-stamped lettering uses the wheel hide with a smoother, compressed surface.
+      if (n.endsWith('| hub') || n.endsWith('| hub stamp')) {
+        m.color.set(steering || theme === '12' ? '#2b2d35' : dash)
+        if (n.endsWith('| hub stamp')) {
+          m.color.multiplyScalar(.62)
+          m.roughness = .36
+        }
+      }
       if (n.endsWith('| key legend')) m.color.set(!steering && ['10', '11', '27'].includes(theme) ? '#37313b' : '#e2e0db')
       if (n.endsWith('| embroidery')) m.color.set(theme === '20' ? '#d7e734' : '#7384a9')
       if (n.endsWith('| bolster')) {
@@ -444,10 +451,11 @@ export function prepareCabin(meshes: InteriorMesh[], bodyDrop = { value: 0 }) {
       }
       if (/soft stitching|leather stitch|Leather piping/.test(n)) m.color.set(accents).multiplyScalar(.61)
       if (n.includes('charging pad')) {
-        m.color.set(dash).multiplyScalar(.82)
-        m.roughness = .88
+        // AI modified: the recessed charging mat has a duller nap than the surrounding leather.
+        m.color.set(dash).multiplyScalar(.66)
+        m.roughness = .96
         m.metalness = 0
-        m.envMapIntensity = .35
+        m.envMapIntensity = .22
       }
       if (/Seam shadow|shaded piping/.test(n)) m.color.set(hide).multiplyScalar(.21)
       if (n.includes('Linen thread')) m.color.set(accents).lerp(new T.Color(0xffffff), customQuilt || track ? .075 : .21)
